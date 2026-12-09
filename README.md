@@ -72,7 +72,7 @@ After first authentication, an `auth_info_baileys` folder will be created contai
 
 ## 🎮 Using the Bot
 
-### WhatsApp Commands
+### WhatsApp Commandsk
 
 - `!menu` - Show main menu
 - `!help` - Show help information
@@ -180,6 +180,11 @@ Then when prompted for an image path, enter: `data/images/promo1.jpg`
    - Ensure phone numbers are in international format (without '+')
    - Check that the contacts file exists and is readable
    - If messages fail to send, verify the numbers are registered on WhatsApp
+   - If you see session errors like "Bad MAC" or "connection replaced", clear the auth state and reconnect:
+     1. Close all bot/QR scanner windows
+     2. Delete the `auth_info_baileys` folder
+     3. Reconnect using `node whatsapp-qr.js`
+     4. Rerun `node bulkMessage.js`
    - The script includes rate limiting - don't modify the delays to avoid restrictions
 
 3. **Connection Issues**

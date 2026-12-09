@@ -17,7 +17,7 @@ function readContactsFromFile(filename) {
         const data = fs.readFileSync(filePath, 'utf-8');
         // Split by newline, trim, remove leading +, and filter out empty lines
         const contacts = data.split('\n')
-            .map(line => line.trim().replace(/^\+/, ''))
+            .map(line => line.trim().replace(/[^0-9]/g, ''))
             .filter(line => line.length > 0);
         console.log(`Found ${contacts.length} contacts:`, contacts);
         return contacts;
@@ -27,6 +27,18 @@ function readContactsFromFile(filename) {
     }
 }
 
+function isSessionError(error) {
+    const message = String(error?.message || error || '').toLowerCase();
+    return /bad mac|connection replaced|session.*corrupt|session.*invalid|failed to decrypt/i.test(message);
+}
+
+function printSessionRecoveryInstructions() {
+    console.log('\n❌ WhatsApp session appears corrupted or replaced.');
+    console.log('   1) Close any other WhatsApp or bot instances.');
+    console.log('   2) Delete the auth folder: auth_info_baileys');
+    console.log('   3) Reconnect using: node whatsapp-qr.js');
+    console.log('   4) Then rerun: node bulkMessage.js\n');
+}
 
 // Main function
 async function sendBulkMessages() {
@@ -162,6 +174,12 @@ async function sendBulkMessages() {
                     console.log('  • Session might be corrupted - try: node whatsapp-qr.js --clear\n');
                     rl.close();
                     process.exit(1);
+                } else if (statusCode === DisconnectReason.connectionReplaced || reason?.includes('replaced')) {
+                    console.log('\n❌ Your WhatsApp session was replaced by another device or instance.');
+                    console.log('   Close any other WhatsApp sessions and restart this script.');
+                    console.log('   If the problem persists, clear the auth folder with: node whatsapp-qr.js --clear');
+                    rl.close();
+                    process.exit(1);
                 } else if (!isSending) {
                     // Only auto-restart if we haven't started sending yet
                     console.log('\n❌ Connection failed. Please run the script again.');
@@ -267,24 +285,28 @@ async function startSending(sock, contacts, message, rl, isConnectedFn, markAsSe
             
             // Validate phone number format
             const cleanNumber = contact.replace('@s.whatsapp.net', '');
-            if (cleanNumber.length < 10 || cleanNumber.length > 15) {
-                throw new Error(`Invalid number format`);
+            if (cleanNumber.length < 11 || cleanNumber.length > 15) {
+                throw new Error(`Invalid number format - must be full international format without '+' (e.g. 919876543210)`);
             }
             
-            // Check if registered on WhatsApp with retry
+            // Check if registered on WhatsApp
             let result;
             try {
                 [result] = await sock.onWhatsApp(phoneNumber);
             } catch (checkError) {
-                console.log(`   ⚠️  Could not verify number, attempting to send anyway...`);
-                result = { exists: true }; // Assume it exists
+                console.error(`   ❌ WhatsApp verification failed for ${phoneNumber}: ${checkError.message}`);
+                if (isSessionError(checkError)) {
+                    printSessionRecoveryInstructions();
+                    throw new Error('Session cryptography error - clear auth and reconnect');
+                }
+                throw new Error('Unable to verify number on WhatsApp');
             }
             
             if (!result || !result.exists) {
                 throw new Error('Number not on WhatsApp');
             }
             
-            console.log(`   ✓ Number verified`);
+            console.log(`   ✓ Number verified (${result.jid || phoneNumber})`);
             
             let messageContent;
             if (bulkImageData) {
@@ -303,6 +325,11 @@ async function startSending(sock, contacts, message, rl, isConnectedFn, markAsSe
                     await sock.sendMessage(phoneNumber, messageContent);
                     sent = true;
                 } catch (sendError) {
+                    console.error(`   ❌ Send error for ${contact}:`, sendError.message || sendError);
+                    if (isSessionError(sendError)) {
+                        printSessionRecoveryInstructions();
+                        throw new Error('Session encryption error - clear auth and reconnect with WhatsApp QR scanner');
+                    }
                     retries++;
                     if (retries <= maxRetries) {
                         console.log(`   ⚠️  Retry ${retries}/${maxRetries}...`);
